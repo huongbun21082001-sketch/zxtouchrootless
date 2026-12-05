@@ -8,6 +8,7 @@
 #include "Common.h"
 #include "Config.h"
 #import <UIKit/UIKit.h>
+#import <Photos/Photos.h>
 
 #define BTN_H 40
 #define SETTINGS_KEY_REPEAT  @"repeat_times"
@@ -53,7 +54,10 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     UIView              *_scriptsContainer;
     UIButton            *_gearBtn;
     // Auto TikTok native controls inside bun bubble
+    UIButton            *_autoAlbumBtn;
+    NSString            *_selectedAlbumName;
     UISegmentedControl  *_autoModeSeg;
+    UISegmentedControl  *_autoHourSeg;
     UISegmentedControl  *_autoCountSeg;
     UISegmentedControl  *_autoGapSeg;
     UISegmentedControl  *_autoAudSeg;
@@ -220,25 +224,77 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     return l;
 }
 
+- (void) showAlbumPicker {
+    NSMutableArray<NSString *> *albums = [NSMutableArray array];
+    [albums addObject:@"bunAuto"];
+    [albums addObject:@"Gần đây"];
+    PHFetchResult<PHAssetCollection *> *res =
+        [PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeAlbum
+                                                 subtype:PHAssetCollectionSubtypeAny
+                                                 options:nil];
+    for (PHAssetCollection *col in res) {
+        if (col.localizedTitle.length > 0 && ![albums containsObject:col.localizedTitle]) {
+            [albums addObject:col.localizedTitle];
+        }
+    }
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Chọn Album bộ sưu tập"
+                                                                   message:@"Chọn kho video muốn lên lịch TikTok"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSString *name in albums) {
+        [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            _selectedAlbumName = name;
+            [_autoAlbumBtn setTitle:[NSString stringWithFormat:@"📁 Album: %@ ▾", name] forState:UIControlStateNormal];
+            [self updateAutoSummary];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController && _autoAlbumBtn) {
+        sheet.popoverPresentationController.sourceView = _autoAlbumBtn;
+        sheet.popoverPresentationController.sourceRect = _autoAlbumBtn.bounds;
+    }
+    [_window.rootViewController presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void) updateAutoSummary {
     if (!_autoSummaryLbl) return;
-    NSArray *counts = @[@1, @5, @10, @15, @30];
+    NSArray *counts = @[@10, @20, @29, @30, @40];
+    NSArray *hours  = @[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"];
     NSArray *gaps   = @[@1, @2, @3, @4, @6];
-    BOOL isToday = (_autoModeSeg.selectedSegmentIndex == 0);
+    BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
     int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    NSString *hr = hours[_autoHourSeg.selectedSegmentIndex];
     int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
-    NSString *aud = (_autoAudSeg.selectedSegmentIndex == 0) ? @"Mọi người" : @"Bạn bè";
-    NSString *real = (_autoRealSeg.selectedSegmentIndex == 1) ? @"Lên lịch thật" : @"Lưu nháp thử";
-    _autoSummaryLbl.text = [NSString stringWithFormat:@"%@ · %d video · cách %dh · %@ (%@)",
-        isToday ? @"Trong ngày" : @"Nhiều ngày", cnt, gap, aud, real];
+    NSString *alb = _selectedAlbumName.length ? _selectedAlbumName : @"bunAuto";
+    if (is30Days) {
+        NSDate *now = [NSDate date];
+        NSDate *end = [now dateByAddingTimeInterval:29 * 86400];
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"dd/MM";
+        _autoSummaryLbl.text = [NSString stringWithFormat:@"30 ngày (%@→%@) lúc %@ · %d video (%@) · >30 quay ngày 1 +6h",
+            [df stringFromDate:now], [df stringFromDate:end], hr, cnt, alb];
+    } else {
+        _autoSummaryLbl.text = [NSString stringWithFormat:@"Trong ngày · %d video (%@) · cách nhau %dh",
+            cnt, alb, gap];
+    }
 }
 
 - (void) buildAutoTikTokTabWithWidth:(CGFloat)pw {
     CGFloat x = 10, w = pw - 20, y = 4;
+    if (!_selectedAlbumName.length) _selectedAlbumName = @"bunAuto";
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Kho Album trong bộ sưu tập" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoAlbumBtn = makeBtn([NSString stringWithFormat:@"📁 Album: %@ ▾", _selectedAlbumName], [UIColor systemTealColor]);
+    _autoAlbumBtn.frame = CGRectMake(x, y, w, 34);
+    [_autoAlbumBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self showAlbumPicker];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_autoScrollView addSubview:_autoAlbumBtn];
+    y += 40;
 
     [_autoScrollView addSubview:[self makeAutoLabel:@"Chế độ lịch đăng" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
-    _autoModeSeg = [[UISegmentedControl alloc] initWithItems:@[@"Trong ngày", @"Nhiều ngày"]];
+    _autoModeSeg = [[UISegmentedControl alloc] initWithItems:@[@"30 ngày", @"Trong ngày"]];
     _autoModeSeg.frame = CGRectMake(x, y, w, 28);
     _autoModeSeg.selectedSegmentIndex = 0;
     [_autoModeSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
@@ -247,18 +303,29 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     [_autoScrollView addSubview:_autoModeSeg];
     y += 34;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Số video trong Album (30 video)" frame:CGRectMake(x, y, w, 16)]];
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Giờ đăng đồng bộ (cho cả 30 ngày)" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
-    _autoCountSeg = [[UISegmentedControl alloc] initWithItems:@[@"1", @"5", @"10", @"15", @"30"]];
+    _autoHourSeg = [[UISegmentedControl alloc] initWithItems:@[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"]];
+    _autoHourSeg.frame = CGRectMake(x, y, w, 28);
+    _autoHourSeg.selectedSegmentIndex = 1;
+    [_autoHourSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoHourSeg];
+    y += 34;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Số video (>30 tự quay ngày 1 cách +6h)" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoCountSeg = [[UISegmentedControl alloc] initWithItems:@[@"10", @"20", @"29", @"30", @"40"]];
     _autoCountSeg.frame = CGRectMake(x, y, w, 28);
-    _autoCountSeg.selectedSegmentIndex = 1;
+    _autoCountSeg.selectedSegmentIndex = 3;
     [_autoCountSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
         [self updateAutoSummary];
     }] forControlEvents:UIControlEventValueChanged];
     [_autoScrollView addSubview:_autoCountSeg];
     y += 34;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Cách nhau từng tiếng" frame:CGRectMake(x, y, w, 16)]];
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Cách nhau từng tiếng (khi Đăng trong ngày)" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
     _autoGapSeg = [[UISegmentedControl alloc] initWithItems:@[@"1h", @"2h", @"3h", @"4h", @"6h"]];
     _autoGapSeg.frame = CGRectMake(x, y, w, 28);
@@ -289,13 +356,13 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     [_autoScrollView addSubview:_autoRealSeg];
     y += 34;
 
-    _autoSummaryLbl = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 30)];
+    _autoSummaryLbl = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 34)];
     _autoSummaryLbl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
     _autoSummaryLbl.textColor = [UIColor systemTealColor];
     _autoSummaryLbl.numberOfLines = 2;
     [_autoScrollView addSubview:_autoSummaryLbl];
     [self updateAutoSummary];
-    y += 34;
+    y += 38;
 
     CGFloat halfW = (w - 8) / 2;
     UIButton *runBtn = makeBtn(@"▶ Chạy Auto", [UIColor whiteColor]);
@@ -315,29 +382,32 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     [_autoScrollView addSubview:haltBtn];
     y += 46;
 
-    _autoScrollView.contentSize = CGSizeMake(pw, y + 6);
+    _autoScrollView.contentSize = CGSizeMake(pw, y + 8);
 }
 
 - (void) runAutoTikTokFromBubble {
-    NSArray *counts = @[@1, @5, @10, @15, @30];
+    NSArray *counts = @[@10, @20, @29, @30, @40];
+    NSArray *hours  = @[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"];
     NSArray *gaps   = @[@1, @2, @3, @4, @6];
-    BOOL isToday = (_autoModeSeg.selectedSegmentIndex == 0);
+    BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
     int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    NSString *hr = hours[_autoHourSeg.selectedSegmentIndex];
     int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
     NSString *aud = (_autoAudSeg.selectedSegmentIndex == 0) ? @"Mọi người" : @"Bạn bè";
     BOOL publishReal = (_autoRealSeg.selectedSegmentIndex == 1);
+    NSString *alb = _selectedAlbumName.length ? _selectedAlbumName : @"bunAuto";
 
     NSDictionary *cfg = @{
         @"from_bubble": @YES,
-        @"mode": isToday ? @"today" : @"range",
+        @"mode": is30Days ? @"range" : @"today",
         @"count": @(cnt),
-        @"days": isToday ? @1 : @15,
-        @"per_day": isToday ? @(cnt) : @2,
+        @"days": is30Days ? @30 : @1,
+        @"per_day": is30Days ? @1 : @(cnt),
         @"gap_hours": @(gap),
-        @"start_hour": isToday ? @"" : @"09:00",
+        @"start_hour": is30Days ? hr : @"",
         @"audience": aud,
         @"publish_real": @(publishReal),
-        @"album_name": @"bunAuto"
+        @"album_name": alb
     };
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:cfg options:NSJSONWritingPrettyPrinted error:nil];
     if (jsonData) {
