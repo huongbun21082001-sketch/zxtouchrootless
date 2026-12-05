@@ -46,14 +46,24 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
 
 @implementation PopupWindow
 {
-    UIWindow       *_window;
-    UIScrollView   *_scriptScrollView;
-    UIButton       *_gearBtn;
-    int             _repeatCount;
-    float           _speed;
-    float           _interval;
-    BOOL            _settingsVisible;  // whether to show settings dialog before playing
-    BOOL            isShown;
+    UIWindow            *_window;
+    UISegmentedControl  *_tabControl;
+    UIScrollView        *_autoScrollView;
+    UIScrollView        *_scriptScrollView;
+    UIView              *_scriptsContainer;
+    UIButton            *_gearBtn;
+    // Auto TikTok native controls inside bun bubble
+    UISegmentedControl  *_autoModeSeg;
+    UISegmentedControl  *_autoCountSeg;
+    UISegmentedControl  *_autoGapSeg;
+    UISegmentedControl  *_autoAudSeg;
+    UISegmentedControl  *_autoRealSeg;
+    UILabel             *_autoSummaryLbl;
+    int                  _repeatCount;
+    float                _speed;
+    float                _interval;
+    BOOL                 _settingsVisible;  // whether to show settings dialog before playing
+    BOOL                 isShown;
 }
 
 - (id) init {
@@ -131,10 +141,34 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
 
         [cv addSubview:[self makeSepAt:CGRectMake(0,46,pw,1)]];
 
-        // REC / STOP buttons
+        // 2-Tab switcher: Auto TikTok | Kịch bản
+        _tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Auto TikTok", @"Kịch bản"]];
+        _tabControl.frame = CGRectMake(8, 52, pw - 16, 30);
+        _tabControl.selectedSegmentIndex = 0;
+        [_tabControl addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+            BOOL showAuto = (_tabControl.selectedSegmentIndex == 0);
+            _autoScrollView.hidden = !showAuto;
+            _scriptsContainer.hidden = showAuto;
+        }] forControlEvents:UIControlEventValueChanged];
+        [cv addSubview:_tabControl];
+
+        CGFloat bodyTop = 88;
+        CGFloat bodyH = ph - bodyTop - 6;
+
+        // === TAB 1: BẢNG AUTO TIKTOK NATIVE TRONG BONG BÓNG BUN ===
+        _autoScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, bodyTop, pw, bodyH)];
+        _autoScrollView.backgroundColor = [UIColor clearColor];
+        [self buildAutoTikTokTabWithWidth:pw];
+        [cv addSubview:_autoScrollView];
+
+        // === TAB 2: KỊCH BẢN (GHI / DỪNG + DANH SÁCH CŨ) ===
+        _scriptsContainer = [[UIView alloc] initWithFrame:CGRectMake(0, bodyTop, pw, bodyH)];
+        _scriptsContainer.hidden = YES;
+        [cv addSubview:_scriptsContainer];
+
         CGFloat btnW = (pw - 24) / 2;
         UIButton *recBtn = makeBtn(@"⏺  REC", [UIColor systemRedColor]);
-        recBtn.frame = CGRectMake(8, 54, btnW, BTN_H);
+        recBtn.frame = CGRectMake(8, 2, btnW, BTN_H);
         [recBtn setTitle:@"Ghi" forState:UIControlStateNormal];
         [recBtn setImage:panelSymbol(@"record.circle.fill") forState:UIControlStateNormal];
         recBtn.tintColor = [UIColor systemRedColor];
@@ -142,29 +176,27 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         [recBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
             [self recordingStart];
         }] forControlEvents:UIControlEventTouchUpInside];
-        [cv addSubview:recBtn];
+        [_scriptsContainer addSubview:recBtn];
 
         UIButton *stopBtn = makeBtn(@"Dừng", [UIColor secondaryLabelColor]);
-        stopBtn.frame = CGRectMake(pw/2+4, 54, btnW, BTN_H);
+        stopBtn.frame = CGRectMake(pw/2+4, 2, btnW, BTN_H);
         [stopBtn setImage:panelSymbol(@"stop.fill") forState:UIControlStateNormal];
         stopBtn.tintColor = [UIColor secondaryLabelColor];
         [stopBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
             [self stopAction];
         }] forControlEvents:UIControlEventTouchUpInside];
-        [cv addSubview:stopBtn];
+        [_scriptsContainer addSubview:stopBtn];
 
-        [cv addSubview:[self makeSepAt:CGRectMake(0, 54+BTN_H+8, pw, 1)]];
+        [_scriptsContainer addSubview:[self makeSepAt:CGRectMake(0, BTN_H+8, pw, 1)]];
 
-        // Scripts label — shows hint when settings mode on
-        UILabel *sl = [[UILabel alloc] initWithFrame:CGRectMake(12, 54+BTN_H+14, pw-20, 18)];
+        UILabel *sl = [[UILabel alloc] initWithFrame:CGRectMake(12, BTN_H+12, pw-20, 18)];
         sl.text = @"Kịch bản"; sl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-        sl.textColor = [UIColor secondaryLabelColor]; [cv addSubview:sl];
+        sl.textColor = [UIColor secondaryLabelColor]; [_scriptsContainer addSubview:sl];
 
-        // Script scroll view
-        CGFloat scrollTop = 54+BTN_H+36;
-        _scriptScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0,scrollTop,pw,ph-scrollTop-8)];
+        CGFloat scrollTop = BTN_H + 34;
+        _scriptScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, scrollTop, pw, bodyH - scrollTop)];
         _scriptScrollView.backgroundColor = [UIColor clearColor];
-        [cv addSubview:_scriptScrollView];
+        [_scriptsContainer addSubview:_scriptScrollView];
 
         // Reposition on rotation
         [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceOrientationDidChangeNotification
@@ -178,6 +210,147 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     UIView *s = [[UIView alloc] initWithFrame:r];
     s.backgroundColor = [UIColor separatorColor];
     return s;
+}
+
+- (UILabel*) makeAutoLabel:(NSString*)text frame:(CGRect)f {
+    UILabel *l = [[UILabel alloc] initWithFrame:f];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    l.textColor = [UIColor secondaryLabelColor];
+    return l;
+}
+
+- (void) updateAutoSummary {
+    if (!_autoSummaryLbl) return;
+    NSArray *counts = @[@1, @5, @10, @15, @30];
+    NSArray *gaps   = @[@1, @2, @3, @4, @6];
+    BOOL isToday = (_autoModeSeg.selectedSegmentIndex == 0);
+    int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
+    NSString *aud = (_autoAudSeg.selectedSegmentIndex == 0) ? @"Mọi người" : @"Bạn bè";
+    NSString *real = (_autoRealSeg.selectedSegmentIndex == 1) ? @"Lên lịch thật" : @"Lưu nháp thử";
+    _autoSummaryLbl.text = [NSString stringWithFormat:@"%@ · %d video · cách %dh · %@ (%@)",
+        isToday ? @"Trong ngày" : @"Nhiều ngày", cnt, gap, aud, real];
+}
+
+- (void) buildAutoTikTokTabWithWidth:(CGFloat)pw {
+    CGFloat x = 10, w = pw - 20, y = 4;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Chế độ lịch đăng" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoModeSeg = [[UISegmentedControl alloc] initWithItems:@[@"Trong ngày", @"Nhiều ngày"]];
+    _autoModeSeg.frame = CGRectMake(x, y, w, 28);
+    _autoModeSeg.selectedSegmentIndex = 0;
+    [_autoModeSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoModeSeg];
+    y += 34;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Số video trong Album (30 video)" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoCountSeg = [[UISegmentedControl alloc] initWithItems:@[@"1", @"5", @"10", @"15", @"30"]];
+    _autoCountSeg.frame = CGRectMake(x, y, w, 28);
+    _autoCountSeg.selectedSegmentIndex = 1;
+    [_autoCountSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoCountSeg];
+    y += 34;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Cách nhau từng tiếng" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoGapSeg = [[UISegmentedControl alloc] initWithItems:@[@"1h", @"2h", @"3h", @"4h", @"6h"]];
+    _autoGapSeg.frame = CGRectMake(x, y, w, 28);
+    _autoGapSeg.selectedSegmentIndex = 1;
+    [_autoGapSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoGapSeg];
+    y += 34;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"Quyền xem & Chế độ chạy" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _autoAudSeg = [[UISegmentedControl alloc] initWithItems:@[@"Mọi người", @"Bạn bè"]];
+    _autoAudSeg.frame = CGRectMake(x, y, w, 28);
+    _autoAudSeg.selectedSegmentIndex = 0;
+    [_autoAudSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoAudSeg];
+    y += 34;
+
+    _autoRealSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lưu nháp thử", @"Lên lịch thật"]];
+    _autoRealSeg.frame = CGRectMake(x, y, w, 28);
+    _autoRealSeg.selectedSegmentIndex = 0;
+    [_autoRealSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateAutoSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_autoScrollView addSubview:_autoRealSeg];
+    y += 34;
+
+    _autoSummaryLbl = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 30)];
+    _autoSummaryLbl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    _autoSummaryLbl.textColor = [UIColor systemTealColor];
+    _autoSummaryLbl.numberOfLines = 2;
+    [_autoScrollView addSubview:_autoSummaryLbl];
+    [self updateAutoSummary];
+    y += 34;
+
+    CGFloat halfW = (w - 8) / 2;
+    UIButton *runBtn = makeBtn(@"▶ Chạy Auto", [UIColor whiteColor]);
+    runBtn.frame = CGRectMake(x, y, halfW, 38);
+    runBtn.backgroundColor = [UIColor colorWithRed:0.996 green:0.173 blue:0.333 alpha:1.0];
+    runBtn.layer.borderWidth = 0;
+    [runBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self runAutoTikTokFromBubble];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_autoScrollView addSubview:runBtn];
+
+    UIButton *haltBtn = makeBtn(@"⏹ Dừng", [UIColor systemOrangeColor]);
+    haltBtn.frame = CGRectMake(x + halfW + 8, y, halfW, 38);
+    [haltBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self stopAction];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_autoScrollView addSubview:haltBtn];
+    y += 46;
+
+    _autoScrollView.contentSize = CGSizeMake(pw, y + 6);
+}
+
+- (void) runAutoTikTokFromBubble {
+    NSArray *counts = @[@1, @5, @10, @15, @30];
+    NSArray *gaps   = @[@1, @2, @3, @4, @6];
+    BOOL isToday = (_autoModeSeg.selectedSegmentIndex == 0);
+    int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
+    NSString *aud = (_autoAudSeg.selectedSegmentIndex == 0) ? @"Mọi người" : @"Bạn bè";
+    BOOL publishReal = (_autoRealSeg.selectedSegmentIndex == 1);
+
+    NSDictionary *cfg = @{
+        @"from_bubble": @YES,
+        @"mode": isToday ? @"today" : @"range",
+        @"count": @(cnt),
+        @"days": isToday ? @1 : @15,
+        @"per_day": isToday ? @(cnt) : @2,
+        @"gap_hours": @(gap),
+        @"start_hour": isToday ? @"" : @"09:00",
+        @"audience": aud,
+        @"publish_real": @(publishReal),
+        @"album_name": @"bunAuto"
+    };
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:cfg options:NSJSONWritingPrettyPrinted error:nil];
+    if (jsonData) {
+        [jsonData writeToFile:@"/var/mobile/Library/ZXTouch/auto_tiktok_cfg.json" atomically:YES];
+    }
+
+    NSString *scriptPath = [getScriptsFolder() stringByAppendingPathComponent:@"Auto_Len_Lich_TikTok_Doc_Lap.bdl"];
+    [self hide];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSError *err = nil;
+        playScriptWithSettings((UInt8*)[scriptPath UTF8String], 0, 1.0f, 0.0f, &err);
+        if (err) showAlertBox(@"Lỗi", [err localizedDescription], 999);
+    });
 }
 
 - (void) updateSettingsButtonAppearance {
