@@ -56,10 +56,14 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     // Auto TikTok native controls inside bun bubble
     UIButton            *_autoAlbumBtn;
     NSString            *_selectedAlbumName;
+    NSInteger            _selectedAlbumCount;
     UISegmentedControl  *_autoModeSeg;
+    UILabel             *_autoStep3Lbl;
     UISegmentedControl  *_autoHourSeg;
-    UISegmentedControl  *_autoCountSeg;
     UISegmentedControl  *_autoGapSeg;
+    UITextField         *_autoQtyField;
+    UIButton            *_autoAllBtn;
+    BOOL                 _autoUseAll;
     UISegmentedControl  *_autoAudSeg;
     UISegmentedControl  *_autoRealSeg;
     UILabel             *_autoSummaryLbl;
@@ -224,27 +228,51 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     return l;
 }
 
+- (NSInteger) videoCountForCollection:(PHAssetCollection*)col {
+    PHFetchOptions *opt = [[PHFetchOptions alloc] init];
+    opt.predicate = [NSPredicate predicateWithFormat:@"mediaType = %d", PHAssetMediaTypeVideo];
+    if (col) {
+        return [PHAsset fetchAssetsInAssetCollection:col options:opt].count;
+    }
+    return [PHAsset fetchAssetsWithOptions:opt].count;
+}
+
 - (void) showAlbumPicker {
-    NSMutableArray<NSString *> *albums = [NSMutableArray array];
-    [albums addObject:@"bunAuto"];
-    [albums addObject:@"Gần đây"];
+    NSMutableArray<NSDictionary *> *albums = [NSMutableArray array];
+    NSInteger allVideos = [self videoCountForCollection:nil];
+    [albums addObject:@{@"name": @"Gần đây", @"count": @(allVideos)}];
+
     PHFetchResult<PHAssetCollection *> *res =
         [PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeAlbum
                                                  subtype:PHAssetCollectionSubtypeAny
                                                  options:nil];
+    BOOL hasBunAuto = NO;
     for (PHAssetCollection *col in res) {
-        if (col.localizedTitle.length > 0 && ![albums containsObject:col.localizedTitle]) {
-            [albums addObject:col.localizedTitle];
+        if (col.localizedTitle.length > 0) {
+            NSInteger cnt = [self videoCountForCollection:col];
+            [albums addObject:@{@"name": col.localizedTitle, @"count": @(cnt)}];
+            if ([[col.localizedTitle lowercaseString] isEqualToString:@"bunauto"]) {
+                hasBunAuto = YES;
+            }
         }
     }
+    if (!hasBunAuto) {
+        [albums insertObject:@{@"name": @"bunAuto", @"count": @30} atIndex:0];
+    }
+
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Chọn Album bộ sưu tập"
                                                                    message:@"Chọn kho video muốn lên lịch TikTok"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSString *name in albums) {
-        [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    for (NSDictionary *entry in albums) {
+        NSString *name = entry[@"name"];
+        NSInteger cnt = [entry[@"count"] integerValue];
+        NSString *label = [NSString stringWithFormat:@"%@ (%ld video)", name, (long)cnt];
+        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             _selectedAlbumName = name;
-            [_autoAlbumBtn setTitle:[NSString stringWithFormat:@"📁 Album: %@ ▾", name] forState:UIControlStateNormal];
-            [self updateAutoSummary];
+            _selectedAlbumCount = cnt;
+            [_autoAlbumBtn setTitle:[NSString stringWithFormat:@"📁 %@ (%ld video) ▾", name, (long)cnt]
+                           forState:UIControlStateNormal];
+            [self syncAutoFlowUI];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
@@ -255,13 +283,45 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     [_window.rootViewController presentViewController:sheet animated:YES completion:nil];
 }
 
+- (int) effectiveVideoCount {
+    BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
+    int maxAllowed = is30Days ? 60 : 24;
+    if (_autoUseAll) {
+        int base = (_selectedAlbumCount > 0) ? (int)_selectedAlbumCount : (is30Days ? 30 : 5);
+        return MIN(base, maxAllowed);
+    }
+    int typed = [_autoQtyField.text intValue];
+    if (typed <= 0) typed = is30Days ? 30 : 5;
+    return MIN(typed, maxAllowed);
+}
+
+- (void) syncAutoFlowUI {
+    BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
+    _autoHourSeg.hidden = !is30Days;
+    _autoGapSeg.hidden = is30Days;
+    _autoStep3Lbl.text = is30Days ? @"3. Chọn giờ đồng bộ (30 ngày)" : @"3. Chọn thời gian cách nhau";
+
+    NSString *allTitle = is30Days ? (_autoUseAll ? @"✓ Tất cả (≤60)" : @"Tất cả (≤60)")
+                                  : (_autoUseAll ? @"✓ Tất cả Album" : @"Tất cả Album");
+    [_autoAllBtn setTitle:allTitle forState:UIControlStateNormal];
+    _autoAllBtn.backgroundColor = _autoUseAll
+        ? [UIColor colorWithRed:0.145 green:0.957 blue:0.933 alpha:1.0]
+        : [UIColor secondarySystemBackgroundColor];
+    [_autoAllBtn setTitleColor:(_autoUseAll ? [UIColor blackColor] : [UIColor systemTealColor])
+                      forState:UIControlStateNormal];
+
+    if (_autoUseAll) {
+        _autoQtyField.text = [NSString stringWithFormat:@"%d", [self effectiveVideoCount]];
+    }
+    [self updateAutoSummary];
+}
+
 - (void) updateAutoSummary {
     if (!_autoSummaryLbl) return;
-    NSArray *counts = @[@10, @20, @29, @30, @40];
     NSArray *hours  = @[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"];
     NSArray *gaps   = @[@1, @2, @3, @4, @6];
     BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
-    int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    int cnt = [self effectiveVideoCount];
     NSString *hr = hours[_autoHourSeg.selectedSegmentIndex];
     int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
     NSString *alb = _selectedAlbumName.length ? _selectedAlbumName : @"bunAuto";
@@ -270,10 +330,10 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         NSDate *end = [now dateByAddingTimeInterval:29 * 86400];
         NSDateFormatter *df = [[NSDateFormatter alloc] init];
         df.dateFormat = @"dd/MM";
-        _autoSummaryLbl.text = [NSString stringWithFormat:@"30 ngày (%@→%@) lúc %@ · %d video (%@) · >30 quay ngày 1 +6h",
+        _autoSummaryLbl.text = [NSString stringWithFormat:@"%@→%@ lúc %@ · %d video (%@) · >30 quay ngày 1 +6h",
             [df stringFromDate:now], [df stringFromDate:end], hr, cnt, alb];
     } else {
-        _autoSummaryLbl.text = [NSString stringWithFormat:@"Trong ngày · %d video (%@) · cách nhau %dh",
+        _autoSummaryLbl.text = [NSString stringWithFormat:@"Hôm nay · %d video (%@) · cách nhau %dh/video",
             cnt, alb, gap];
     }
 }
@@ -281,10 +341,13 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
 - (void) buildAutoTikTokTabWithWidth:(CGFloat)pw {
     CGFloat x = 10, w = pw - 20, y = 4;
     if (!_selectedAlbumName.length) _selectedAlbumName = @"bunAuto";
+    if (_selectedAlbumCount <= 0) _selectedAlbumCount = 30;
+    _autoUseAll = YES;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Kho Album trong bộ sưu tập" frame:CGRectMake(x, y, w, 16)]];
+    [_autoScrollView addSubview:[self makeAutoLabel:@"1. Chọn Album có sẵn (Bộ sưu tập)" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
-    _autoAlbumBtn = makeBtn([NSString stringWithFormat:@"📁 Album: %@ ▾", _selectedAlbumName], [UIColor systemTealColor]);
+    _autoAlbumBtn = makeBtn([NSString stringWithFormat:@"📁 %@ (%ld video) ▾", _selectedAlbumName, (long)_selectedAlbumCount],
+                            [UIColor systemTealColor]);
     _autoAlbumBtn.frame = CGRectMake(x, y, w, 34);
     [_autoAlbumBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
         [self showAlbumPicker];
@@ -292,19 +355,22 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     [_autoScrollView addSubview:_autoAlbumBtn];
     y += 40;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Chế độ lịch đăng" frame:CGRectMake(x, y, w, 16)]];
+    [_autoScrollView addSubview:[self makeAutoLabel:@"2. Chế độ chạy" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
-    _autoModeSeg = [[UISegmentedControl alloc] initWithItems:@[@"30 ngày", @"Trong ngày"]];
+    _autoModeSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lên lịch 30 ngày", @"Chạy trong ngày"]];
     _autoModeSeg.frame = CGRectMake(x, y, w, 28);
     _autoModeSeg.selectedSegmentIndex = 0;
     [_autoModeSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
-        [self updateAutoSummary];
+        [self syncAutoFlowUI];
     }] forControlEvents:UIControlEventValueChanged];
     [_autoScrollView addSubview:_autoModeSeg];
     y += 34;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Giờ đăng đồng bộ (cho cả 30 ngày)" frame:CGRectMake(x, y, w, 16)]];
+    _autoStep3Lbl = [self makeAutoLabel:@"3. Chọn giờ đồng bộ (30 ngày)" frame:CGRectMake(x, y, w, 16)];
+    [_autoScrollView addSubview:_autoStep3Lbl];
     y += 18;
+
+    // 2 control nằm cùng vị trí y, tự ẩn/hiện theo luồng đã chọn
     _autoHourSeg = [[UISegmentedControl alloc] initWithItems:@[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"]];
     _autoHourSeg.frame = CGRectMake(x, y, w, 28);
     _autoHourSeg.selectedSegmentIndex = 1;
@@ -312,31 +378,44 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         [self updateAutoSummary];
     }] forControlEvents:UIControlEventValueChanged];
     [_autoScrollView addSubview:_autoHourSeg];
-    y += 34;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Số video (>30 tự quay ngày 1 cách +6h)" frame:CGRectMake(x, y, w, 16)]];
-    y += 18;
-    _autoCountSeg = [[UISegmentedControl alloc] initWithItems:@[@"10", @"20", @"29", @"30", @"40"]];
-    _autoCountSeg.frame = CGRectMake(x, y, w, 28);
-    _autoCountSeg.selectedSegmentIndex = 3;
-    [_autoCountSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
-        [self updateAutoSummary];
-    }] forControlEvents:UIControlEventValueChanged];
-    [_autoScrollView addSubview:_autoCountSeg];
-    y += 34;
-
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Cách nhau từng tiếng (khi Đăng trong ngày)" frame:CGRectMake(x, y, w, 16)]];
-    y += 18;
     _autoGapSeg = [[UISegmentedControl alloc] initWithItems:@[@"1h", @"2h", @"3h", @"4h", @"6h"]];
     _autoGapSeg.frame = CGRectMake(x, y, w, 28);
     _autoGapSeg.selectedSegmentIndex = 1;
+    _autoGapSeg.hidden = YES;
     [_autoGapSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
         [self updateAutoSummary];
     }] forControlEvents:UIControlEventValueChanged];
     [_autoScrollView addSubview:_autoGapSeg];
     y += 34;
 
-    [_autoScrollView addSubview:[self makeAutoLabel:@"Quyền xem & Chế độ chạy" frame:CGRectMake(x, y, w, 16)]];
+    [_autoScrollView addSubview:[self makeAutoLabel:@"4. Số video muốn đăng (tối đa 60)" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    CGFloat allBtnW = 112;
+    _autoQtyField = [[UITextField alloc] initWithFrame:CGRectMake(x, y, w - allBtnW - 6, 32)];
+    _autoQtyField.keyboardType = UIKeyboardTypeNumberPad;
+    _autoQtyField.borderStyle = UITextBorderStyleRoundedRect;
+    _autoQtyField.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    _autoQtyField.text = @"30";
+    _autoQtyField.placeholder = @"Nhập số...";
+    [_autoQtyField addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        _autoUseAll = NO;
+        [self syncAutoFlowUI];
+    }] forControlEvents:UIControlEventEditingChanged];
+    [_autoScrollView addSubview:_autoQtyField];
+
+    _autoAllBtn = makeBtn(@"✓ Tất cả (≤60)", [UIColor systemTealColor]);
+    _autoAllBtn.frame = CGRectMake(x + w - allBtnW, y, allBtnW, 32);
+    _autoAllBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    [_autoAllBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        _autoUseAll = !_autoUseAll;
+        [_autoQtyField resignFirstResponder];
+        [self syncAutoFlowUI];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_autoScrollView addSubview:_autoAllBtn];
+    y += 38;
+
+    [_autoScrollView addSubview:[self makeAutoLabel:@"5. Quyền xem & Chế độ chạy" frame:CGRectMake(x, y, w, 16)]];
     y += 18;
     _autoAudSeg = [[UISegmentedControl alloc] initWithItems:@[@"Mọi người", @"Bạn bè"]];
     _autoAudSeg.frame = CGRectMake(x, y, w, 28);
@@ -345,7 +424,7 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         [self updateAutoSummary];
     }] forControlEvents:UIControlEventValueChanged];
     [_autoScrollView addSubview:_autoAudSeg];
-    y += 34;
+    y += 32;
 
     _autoRealSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lưu nháp thử", @"Lên lịch thật"]];
     _autoRealSeg.frame = CGRectMake(x, y, w, 28);
@@ -361,7 +440,7 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     _autoSummaryLbl.textColor = [UIColor systemTealColor];
     _autoSummaryLbl.numberOfLines = 2;
     [_autoScrollView addSubview:_autoSummaryLbl];
-    [self updateAutoSummary];
+    [self syncAutoFlowUI];
     y += 38;
 
     CGFloat halfW = (w - 8) / 2;
@@ -370,6 +449,7 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     runBtn.backgroundColor = [UIColor colorWithRed:0.996 green:0.173 blue:0.333 alpha:1.0];
     runBtn.layer.borderWidth = 0;
     [runBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [_autoQtyField resignFirstResponder];
         [self runAutoTikTokFromBubble];
     }] forControlEvents:UIControlEventTouchUpInside];
     [_autoScrollView addSubview:runBtn];
@@ -386,11 +466,10 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
 }
 
 - (void) runAutoTikTokFromBubble {
-    NSArray *counts = @[@10, @20, @29, @30, @40];
     NSArray *hours  = @[@"08:00", @"11:00", @"14:00", @"18:00", @"20:00"];
     NSArray *gaps   = @[@1, @2, @3, @4, @6];
     BOOL is30Days = (_autoModeSeg.selectedSegmentIndex == 0);
-    int cnt = [counts[_autoCountSeg.selectedSegmentIndex] intValue];
+    int cnt = [self effectiveVideoCount];
     NSString *hr = hours[_autoHourSeg.selectedSegmentIndex];
     int gap = [gaps[_autoGapSeg.selectedSegmentIndex] intValue];
     NSString *aud = (_autoAudSeg.selectedSegmentIndex == 0) ? @"Mọi người" : @"Bạn bè";
