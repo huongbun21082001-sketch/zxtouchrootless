@@ -39,9 +39,46 @@ CFG_PATH = Path("/var/mobile/Library/ZXTouch/auto_tiktok_cfg.json")
 STATE_PATH = Path("/var/mobile/Library/ZXTouch/auto_tiktok_state.json")
 LOG_PATH = Path("/var/mobile/Library/ZXTouch/auto_tiktok.log")
 PILL_PATH = Path("/var/mobile/Library/ZXTouch/trang-thai.txt")
+STOP_FLAG = Path("/var/mobile/Library/ZXTouch/dung_auto.flag")
+PAUSE_FLAG = Path("/var/mobile/Library/ZXTouch/tam_dung.flag")
+
+
+class UserStoppedAuto(RuntimeError):
+    """Người dùng bấm nút Dừng ngay trên màn hình iPhone."""
+
+
+def check_stop():
+    """Kiểm tra cả nút Dừng lẫn nút Tạm dừng / Tiếp tục ngay trên thanh nổi."""
+    if STOP_FLAG.exists():
+        raise UserStoppedAuto("Nguoi dung da bam nut DUNG.")
+    while PAUSE_FLAG.exists():
+        if STOP_FLAG.exists():
+            raise UserStoppedAuto("Nguoi dung da bam nut DUNG.")
+        time.sleep(0.5)
 
 COLS_X = (136, 413, 691)
 ROW_H = 277.4
+BASE_W, BASE_H = 828.0, 1792.0
+_SCREEN_SCALE = None
+
+
+def get_scale(d):
+    """Tự động nhân tỷ lệ tọa độ từ hệ quy chiếu iPhone XR (828x1792) sang mọi đời iPhone (vd iPhone X 1125x2436)."""
+    global _SCREEN_SCALE
+    if _SCREEN_SCALE is None:
+        sx, sy = 1.0, 1.0
+        try:
+            ok, info = d.get_screen_size()
+            if ok and isinstance(info, dict):
+                rw = float(info.get("width", BASE_W))
+                rh = float(info.get("height", BASE_H))
+                if rw > 0 and rh > rw * 1.4:
+                    sx, sy = rw / BASE_W, rh / BASE_H
+                    print(f"Man hinh thuc te: {int(rw)}x{int(rh)} (scale={sx:.3f}, {sy:.3f})", flush=True)
+        except Exception:
+            pass
+        _SCREEN_SCALE = (sx, sy)
+    return _SCREEN_SCALE
 WHEEL_ROW = 79
 WHEEL_COLS = {"day": (40, 400), "hour": (440, 150), "minute": (660, 140)}
 WHEEL_X = {"day": 200, "hour": 515, "minute": 737}
@@ -264,29 +301,58 @@ def build_slots(mode, count, days, per_day, gap_hours, start_hour, done_dates=No
 
 
 def tap(d, x, y, wait=2.5):
-    d.touch(TOUCH_DOWN, 5, int(x), int(y))
+    check_stop()
+    sx, sy = get_scale(d)
+    rx, ry = int(round(x * sx)), int(round(y * sy))
+    d.touch(TOUCH_DOWN, 5, rx, ry)
     time.sleep(0.06)
-    d.touch(TOUCH_UP, 5, int(x), int(y))
-    time.sleep(wait)
+    d.touch(TOUCH_UP, 5, rx, ry)
+    end_t = time.time() + wait
+    while time.time() < end_t:
+        check_stop()
+        time.sleep(min(0.4, max(0.05, end_t - time.time())))
 
 
 def drag(d, x1, y1, x2, y2, steps=12, wait=0.8, hold=0.05):
-    d.touch(TOUCH_DOWN, 5, int(x1), int(y1))
+    check_stop()
+    sx, sy = get_scale(d)
+    rx1, ry1 = x1 * sx, y1 * sy
+    rx2, ry2 = x2 * sx, y2 * sy
+    d.touch(TOUCH_DOWN, 5, int(round(rx1)), int(round(ry1)))
     for i in range(1, steps + 1):
         time.sleep(0.018)
-        x = int(x1 + (x2 - x1) * i / steps)
-        y = int(y1 + (y2 - y1) * i / steps)
+        x = int(round(rx1 + (rx2 - rx1) * i / steps))
+        y = int(round(ry1 + (ry2 - ry1) * i / steps))
         d.touch(TOUCH_MOVE, 5, x, y)
     time.sleep(hold)
-    d.touch(TOUCH_UP, 5, int(x2), int(y2))
-    time.sleep(wait)
+    d.touch(TOUCH_UP, 5, int(round(rx2)), int(round(ry2)))
+    end_t = time.time() + wait
+    while time.time() < end_t:
+        check_stop()
+        time.sleep(min(0.4, max(0.05, end_t - time.time())))
 
 
 def ocr_rows(d, region):
+    """Gọi OCR theo tọa độ thật của máy rồi quy đổi ngược x, y, width, height về hệ chuẩn 828x1792."""
+    sx, sy = get_scale(d)
+    rx, ry, rw, rh = region
+    scaled_region = (int(round(rx * sx)), int(round(ry * sy)), int(round(rw * sx)), int(round(rh * sy)))
     try:
-        ok, rows = d.ocr(region, recognition_level=1)
+        ok, rows = d.ocr(scaled_region, recognition_level=1)
         if ok and rows:
-            return rows
+            if abs(sx - 1.0) < 0.01 and abs(sy - 1.0) < 0.01:
+                return rows
+            out = []
+            for r in rows:
+                nr = dict(r)
+                for k, s in (("x", sx), ("width", sx), ("y", sy), ("height", sy)):
+                    if k in nr:
+                        try:
+                            nr[k] = float(nr[k]) / s
+                        except (TypeError, ValueError):
+                            pass
+                out.append(nr)
+            return out
     except Exception:
         pass
     return []
@@ -532,14 +598,16 @@ def read_wheel(d, column, now):
 
 
 def drag_wheel(d, x, rows):
-    start = 1180 + rows * WHEEL_ROW // 2
-    end = start - rows * WHEEL_ROW
-    d.touch(TOUCH_DOWN, 5, x, start)
+    sx, sy = get_scale(d)
+    rx = int(round(x * sx))
+    start = (1180 + rows * WHEEL_ROW // 2) * sy
+    end = start - rows * WHEEL_ROW * sy
+    d.touch(TOUCH_DOWN, 5, rx, int(round(start)))
     for i in range(1, 21):
         time.sleep(0.04)
-        d.touch(TOUCH_MOVE, 5, x, start - rows * WHEEL_ROW * i // 20)
+        d.touch(TOUCH_MOVE, 5, rx, int(round(start - rows * WHEEL_ROW * sy * i / 20)))
     time.sleep(0.4)
-    d.touch(TOUCH_UP, 5, x, end)
+    d.touch(TOUCH_UP, 5, rx, int(round(end)))
     time.sleep(1.3)
 
 
@@ -819,6 +887,11 @@ def post_one_video(d, idx, total, when, audience, publish_real, album_name, expe
 def main():
     if not CFG_PATH.exists():
         return
+    try:
+        STOP_FLAG.unlink(missing_ok=True)
+        PAUSE_FLAG.unlink(missing_ok=True)
+    except Exception:
+        pass
     cfg = json.loads(CFG_PATH.read_text(encoding="utf-8"))
     album_name = cfg.get("album_name", "TIKTOK")
     state = load_state()
@@ -888,6 +961,14 @@ def main():
                 )
                 ok = True
                 break
+            except UserStoppedAuto:
+                show_step(d, f"Đã DỪNG Auto (đã lưu {len(state['done_indices'])}/{total_target} video)!", "loi")
+                try:
+                    STOP_FLAG.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                d.disconnect()
+                return
             except ScheduleLimitReached:
                 msg = (
                     f"TikTok đã đầy giới hạn lịch đăng (50-60 bài)!\n"

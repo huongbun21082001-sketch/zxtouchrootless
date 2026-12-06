@@ -2,16 +2,22 @@
 #import <QuartzCore/QuartzCore.h>
 
 #import "StatusPill.h"
+#include "Play.h"
 
-// The PC writes one line "kind|text" (UTF-8) to this file; kind is dang, xong or loi.
+// The PC/script writes one line "kind|text" (UTF-8) to this file; kind is dang, xong or loi.
 static NSString *const kStatusPath = @"/var/mobile/Library/ZXTouch/trang-thai.txt";
-static const NSTimeInterval kVisibleSeconds = 15.0;
-#define PILL_W 300.0f
-#define PILL_H 40.0f
+static NSString *const kStopFlagPath = @"/var/mobile/Library/ZXTouch/dung_auto.flag";
+static NSString *const kPauseFlagPath = @"/var/mobile/Library/ZXTouch/tam_dung.flag";
+static const NSTimeInterval kVisibleSeconds = 25.0;
+#define PILL_W 346.0f
+#define PILL_H 42.0f
 
 @interface BunStatusPill : NSObject
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) UIButton *pauseBtn;
+@property (nonatomic, strong) UIButton *stopBtn;
+@property (nonatomic, assign) BOOL paused;
 @property (nonatomic, strong) CAGradientLayer *border;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSDate *seen;
@@ -45,7 +51,7 @@ static const NSTimeInterval kVisibleSeconds = 15.0;
         _window = [[UIWindow alloc] initWithFrame:frame];
     }
     _window.windowLevel = UIWindowLevelAlert + 3;
-    _window.userInteractionEnabled = NO;   // touches go straight through
+    _window.userInteractionEnabled = YES;  // cho phép bấm nút Dừng ngay trên thanh nổi
     _window.backgroundColor = [UIColor clearColor];
     UIViewController *controller = [[UIViewController alloc] init];
     controller.view.backgroundColor = [UIColor clearColor];
@@ -78,13 +84,66 @@ static const NSTimeInterval kVisibleSeconds = 15.0;
     ring.mask = mask;
     [controller.view.layer addSublayer:ring];
 
-    _label = [[UILabel alloc] initWithFrame:CGRectInset(bounds, 16, 4)];
+    _label = [[UILabel alloc] initWithFrame:CGRectMake(14, 4, PILL_W - 144, PILL_H - 8)];
     _label.textColor = [UIColor whiteColor];
-    _label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    _label.textAlignment = NSTextAlignmentCenter;
+    _label.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    _label.textAlignment = NSTextAlignmentLeft;
     _label.adjustsFontSizeToFitWidth = YES;
-    _label.minimumScaleFactor = 0.7;
+    _label.minimumScaleFactor = 0.65;
     [controller.view addSubview:_label];
+
+    // Nút Tạm dừng <-> Tiếp tục ngay trên thanh nổi
+    _pauseBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    _pauseBtn.frame = CGRectMake(PILL_W - 126, 7, 66, PILL_H - 14);
+    [_pauseBtn setTitle:@"⏸ Tạm dừng" forState:UIControlStateNormal];
+    [_pauseBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    _pauseBtn.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+    _pauseBtn.backgroundColor = [UIColor systemYellowColor];
+    _pauseBtn.layer.cornerRadius = (PILL_H - 14) / 2;
+    [_pauseBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        _paused = !_paused;
+        if (_paused) {
+            [@"1" writeToFile:kPauseFlagPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [_pauseBtn setTitle:@"▶ Tiếp tục" forState:UIControlStateNormal];
+            [_pauseBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            _pauseBtn.backgroundColor = [UIColor systemGreenColor];
+            _label.text = @"Đang TẠM DỪNG · Bấm Tiếp tục";
+            ++_generation; // giữ thanh nổi hiện mãi trong lúc đang tạm dừng
+        } else {
+            [[NSFileManager defaultManager] removeItemAtPath:kPauseFlagPath error:nil];
+            [_pauseBtn setTitle:@"⏸ Tạm dừng" forState:UIControlStateNormal];
+            [_pauseBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+            _pauseBtn.backgroundColor = [UIColor systemYellowColor];
+            _label.text = @"Đang chạy tiếp Auto...";
+        }
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [controller.view addSubview:_pauseBtn];
+
+    // Nút Dừng hẳn bên cạnh
+    _stopBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    _stopBtn.frame = CGRectMake(PILL_W - 56, 7, 48, PILL_H - 14);
+    [_stopBtn setTitle:@"⏹ Dừng" forState:UIControlStateNormal];
+    [_stopBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _stopBtn.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+    _stopBtn.backgroundColor = [UIColor systemRedColor];
+    _stopBtn.layer.cornerRadius = (PILL_H - 14) / 2;
+    [_stopBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        _paused = NO;
+        [[NSFileManager defaultManager] removeItemAtPath:kPauseFlagPath error:nil];
+        [@"1" writeToFile:kStopFlagPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSError *err = nil;
+            stopScriptPlaying(&err);
+        });
+        _label.text = @"Đã bấm DỪNG Auto!";
+        [self animate:@"loi"];
+        NSUInteger mine = ++_generation;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (mine == self.generation) [self hide];
+        });
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [controller.view addSubview:_stopBtn];
     _window.hidden = YES;
 }
 

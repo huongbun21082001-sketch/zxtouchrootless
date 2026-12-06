@@ -457,6 +457,7 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     UIButton *haltBtn = makeBtn(@"⏹ Dừng", [UIColor systemOrangeColor]);
     haltBtn.frame = CGRectMake(x + halfW + 8, y, halfW, 38);
     [haltBtn addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [@"1" writeToFile:@"/var/mobile/Library/ZXTouch/dung_auto.flag" atomically:YES encoding:NSUTF8StringEncoding error:nil];
         [self stopAction];
     }] forControlEvents:UIControlEventTouchUpInside];
     [_autoScrollView addSubview:haltBtn];
