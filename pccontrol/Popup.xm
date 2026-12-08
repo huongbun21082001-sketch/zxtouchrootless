@@ -50,9 +50,15 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     UIWindow            *_window;
     UISegmentedControl  *_tabControl;
     UIScrollView        *_autoScrollView;
+    UIScrollView        *_handsFreeScrollView;
     UIScrollView        *_scriptScrollView;
     UIView              *_scriptsContainer;
     UIButton            *_gearBtn;
+    // Hands-free accessibility controls
+    UISegmentedControl  *_hfAppSeg;
+    UISegmentedControl  *_hfSecSeg;
+    UISegmentedControl  *_hfDurSeg;
+    UILabel             *_hfSummaryLbl;
     // Auto TikTok native controls inside bun bubble
     UIButton            *_autoAlbumBtn;
     NSString            *_selectedAlbumName;
@@ -92,10 +98,10 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         CGRect sb = [UIScreen mainScreen].bounds;
         CGFloat shortSide = MIN(sb.size.width, sb.size.height);
         CGFloat longSide  = MAX(sb.size.width, sb.size.height);
-        CGFloat pw = shortSide * 0.65f;
-        pw = MAX(pw, 220); pw = MIN(pw, 320);
-        CGFloat ph = longSide * 0.55f;
-        ph = MAX(ph, 280); ph = MIN(ph, 420);
+        CGFloat pw = shortSide * 0.80f;
+        pw = MAX(pw, 286); pw = MIN(pw, 360);
+        CGFloat ph = longSide * 0.62f;
+        ph = MAX(ph, 380); ph = MIN(ph, 500);
         CGFloat cx = CGRectGetMidX(sb) - pw/2;
         CGFloat cy = CGRectGetMidY(sb) - ph/2;
 
@@ -149,14 +155,15 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
 
         [cv addSubview:[self makeSepAt:CGRectMake(0,46,pw,1)]];
 
-        // 2-Tab switcher: Auto TikTok | Kịch bản
-        _tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Auto TikTok", @"Kịch bản"]];
+        // 3-Tab switcher: Auto TikTok | Hỗ trợ xem | Kịch bản
+        _tabControl = [[UISegmentedControl alloc] initWithItems:@[@"Auto TikTok", @"Hỗ trợ xem", @"Kịch bản"]];
         _tabControl.frame = CGRectMake(8, 52, pw - 16, 30);
         _tabControl.selectedSegmentIndex = 0;
         [_tabControl addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
-            BOOL showAuto = (_tabControl.selectedSegmentIndex == 0);
-            _autoScrollView.hidden = !showAuto;
-            _scriptsContainer.hidden = showAuto;
+            NSInteger idx = _tabControl.selectedSegmentIndex;
+            _autoScrollView.hidden = (idx != 0);
+            _handsFreeScrollView.hidden = (idx != 1);
+            _scriptsContainer.hidden = (idx != 2);
         }] forControlEvents:UIControlEventValueChanged];
         [cv addSubview:_tabControl];
 
@@ -169,7 +176,14 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
         [self buildAutoTikTokTabWithWidth:pw];
         [cv addSubview:_autoScrollView];
 
-        // === TAB 2: KỊCH BẢN (GHI / DỪNG + DANH SÁCH CŨ) ===
+        // === TAB 2: HỖ TRỢ XEM RẢNH TAY (ACCESSIBILITY AUTO-SWIPE) ===
+        _handsFreeScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, bodyTop, pw, bodyH)];
+        _handsFreeScrollView.backgroundColor = [UIColor clearColor];
+        _handsFreeScrollView.hidden = YES;
+        [self buildHandsFreeTabWithWidth:pw];
+        [cv addSubview:_handsFreeScrollView];
+
+        // === TAB 3: KỊCH BẢN (GHI / DỪNG + DANH SÁCH CŨ) ===
         _scriptsContainer = [[UIView alloc] initWithFrame:CGRectMake(0, bodyTop, pw, bodyH)];
         _scriptsContainer.hidden = YES;
         [cv addSubview:_scriptsContainer];
@@ -503,6 +517,110 @@ static void styleIconButton(UIButton *button, NSString *symbolName, UIColor *col
     });
 }
 
+- (void) updateHandsFreeSummary {
+    if (!_hfSummaryLbl) return;
+    NSArray *apps = @[@"TikTok", @"YouTube", @"Facebook", @"Đang mở"];
+    NSArray *secs = @[@15, @25, @40, @60];
+    NSArray *durs = @[@"15 phút", @"30 phút", @"60 phút", @"Không giới hạn"];
+    NSString *app = apps[_hfAppSeg.selectedSegmentIndex];
+    int sec = [secs[_hfSecSeg.selectedSegmentIndex] intValue];
+    NSString *dur = durs[_hfDurSeg.selectedSegmentIndex];
+    _hfSummaryLbl.text = [NSString stringWithFormat:@"Tự mở %@ · xem %ds rồi vuốt tiếp · nghỉ sau %@", app, sec, dur];
+}
+
+- (void) buildHandsFreeTabWithWidth:(CGFloat)pw {
+    CGFloat x = 10, w = pw - 20, y = 6;
+
+    [_handsFreeScrollView addSubview:[self makeAutoLabel:@"1. Ứng dụng tự mở khi xem rảnh tay" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _hfAppSeg = [[UISegmentedControl alloc] initWithItems:@[@"TikTok", @"YouTube", @"Facebook", @"Đang mở"]];
+    _hfAppSeg.frame = CGRectMake(x, y, w, 30);
+    _hfAppSeg.selectedSegmentIndex = 0;
+    [_hfAppSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateHandsFreeSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_handsFreeScrollView addSubview:_hfAppSeg];
+    y += 38;
+
+    [_handsFreeScrollView addSubview:[self makeAutoLabel:@"2. Thời gian xem mỗi video trước khi tự vuốt" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _hfSecSeg = [[UISegmentedControl alloc] initWithItems:@[@"15 giây", @"25 giây", @"40 giây", @"60 giây"]];
+    _hfSecSeg.frame = CGRectMake(x, y, w, 30);
+    _hfSecSeg.selectedSegmentIndex = 1;
+    [_hfSecSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateHandsFreeSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_handsFreeScrollView addSubview:_hfSecSeg];
+    y += 38;
+
+    [_handsFreeScrollView addSubview:[self makeAutoLabel:@"3. Hẹn giờ tự thoát app & tắt màn hình nghỉ" frame:CGRectMake(x, y, w, 16)]];
+    y += 18;
+    _hfDurSeg = [[UISegmentedControl alloc] initWithItems:@[@"15p", @"30p", @"60p", @"∞"]];
+    _hfDurSeg.frame = CGRectMake(x, y, w, 30);
+    _hfDurSeg.selectedSegmentIndex = 1;
+    [_hfDurSeg addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self updateHandsFreeSummary];
+    }] forControlEvents:UIControlEventValueChanged];
+    [_handsFreeScrollView addSubview:_hfDurSeg];
+    y += 38;
+
+    _hfSummaryLbl = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, 34)];
+    _hfSummaryLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    _hfSummaryLbl.textColor = [UIColor systemTealColor];
+    _hfSummaryLbl.numberOfLines = 2;
+    [_handsFreeScrollView addSubview:_hfSummaryLbl];
+    [self updateHandsFreeSummary];
+    y += 40;
+
+    CGFloat halfW = (w - 8) / 2;
+    UIButton *startHf = makeBtn(@"▶ Bắt đầu xem", [UIColor whiteColor]);
+    startHf.frame = CGRectMake(x, y, halfW, 40);
+    startHf.backgroundColor = [UIColor systemGreenColor];
+    startHf.layer.borderWidth = 0;
+    [startHf addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [self runHandsFreeFromBubble];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_handsFreeScrollView addSubview:startHf];
+
+    UIButton *stopHf = makeBtn(@"⏹ Dừng", [UIColor systemOrangeColor]);
+    stopHf.frame = CGRectMake(x + halfW + 8, y, halfW, 40);
+    [stopHf addAction:[UIAction actionWithTitle:@"" image:nil identifier:nil handler:^(__kindof UIAction *a) {
+        [@"1" writeToFile:@"/var/mobile/Library/ZXTouch/dung_auto.flag" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [self stopAction];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [_handsFreeScrollView addSubview:stopHf];
+    y += 50;
+
+    _handsFreeScrollView.contentSize = CGSizeMake(pw, y + 6);
+}
+
+- (void) runHandsFreeFromBubble {
+    NSArray *bundles = @[@"com.ss.iphone.ugc.Ame", @"com.google.ios.youtube", @"com.facebook.Facebook", @""];
+    NSArray *names   = @[@"TikTok", @"YouTube", @"Facebook", @"Đang mở"];
+    NSArray *secs    = @[@15, @25, @40, @60];
+    NSArray *durs    = @[@15, @30, @60, @0];
+    NSInteger aIdx = _hfAppSeg.selectedSegmentIndex;
+    NSDictionary *cfg = @{
+        @"from_bubble": @YES,
+        @"bundle_id": bundles[aIdx],
+        @"app_name": names[aIdx],
+        @"video_seconds": secs[_hfSecSeg.selectedSegmentIndex],
+        @"duration_minutes": durs[_hfDurSeg.selectedSegmentIndex],
+        @"sleep_when_done": @YES
+    };
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:cfg options:NSJSONWritingPrettyPrinted error:nil];
+    if (jsonData) {
+        [jsonData writeToFile:@"/var/mobile/Library/ZXTouch/handsfree_cfg.json" atomically:YES];
+    }
+    NSString *scriptPath = [getScriptsFolder() stringByAppendingPathComponent:@"Auto_Ho_Tro_Xem_Ranh_Tay.bdl"];
+    [self hide];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSError *err = nil;
+        playScriptWithSettings((UInt8*)[scriptPath UTF8String], 0, 1.0f, 0.0f, &err);
+        if (err) showAlertBox(@"Lỗi", [err localizedDescription], 999);
+    });
+}
+
 - (void) updateSettingsButtonAppearance {
     if (!_gearBtn) return;
     _gearBtn.backgroundColor = _settingsVisible ?
@@ -526,10 +644,10 @@ void applyPanelDarkMode(BOOL dark) {
         CGRect sb = [UIScreen mainScreen].bounds;
         CGFloat shortSide = MIN(sb.size.width, sb.size.height);
         CGFloat longSide  = MAX(sb.size.width, sb.size.height);
-        CGFloat pw = shortSide * 0.65f;
-        pw = MAX(pw, 220); pw = MIN(pw, 320);
-        CGFloat ph = longSide * 0.55f;
-        ph = MAX(ph, 280); ph = MIN(ph, 420);
+        CGFloat pw = shortSide * 0.80f;
+        pw = MAX(pw, 286); pw = MIN(pw, 360);
+        CGFloat ph = longSide * 0.62f;
+        ph = MAX(ph, 380); ph = MIN(ph, 500);
         CGFloat cx = CGRectGetMidX(sb) - pw/2;
         CGFloat cy = CGRectGetMidY(sb) - ph/2;
         _window.frame = CGRectMake(cx, cy, pw, ph);
